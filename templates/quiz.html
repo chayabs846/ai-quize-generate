@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generated Quiz - AI-Powered Quiz Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+    <!-- Header -->
+    <header class="header">
+        <div class="header-content">
+            <h1><i class="fa-solid fa-graduation-cap"></i> AI Generated Quiz</h1>
+            <p>Study Document: <strong>{{ filename }}</strong></p>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Quiz Header Info -->
+        <div class="card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
+            <div class="quiz-header">
+                <div>
+                    <span class="quiz-title">Multiple Choice Questions</span>
+                    <span class="meta-badge" style="margin-left: 8px;"><i class="fa-solid fa-microchip"></i> Model: {{ model_name }}</span>
+                </div>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <span class="meta-badge"><i class="fa-solid fa-file-lines"></i> {{ doc_info.pages }} Pages</span>
+                    <span class="meta-badge"><i class="fa-solid fa-question-circle"></i> {{ quiz|length }} Questions</span>
+                </div>
+            </div>
+
+            <!-- Score Summary Card (Hidden until submitted) -->
+            <div id="score-card" class="score-card">
+                <i class="fa-solid fa-award" style="font-size: 3rem; color: var(--success-color); margin-bottom: 0.5rem;"></i>
+                <h2>Quiz Completed!</h2>
+                <div class="score-number"><span id="score-text">0/0</span></div>
+                <p id="score-message" style="font-weight: 600; color: var(--text-secondary); margin-top: 0.5rem;"></p>
+            </div>
+
+            <!-- Quiz Questions Form -->
+            <form id="quiz-attempt-form">
+                {% for q in quiz %}
+                    <div class="question-card" id="q-card-{{ loop.index }}" data-correct="{{ q.correct_answer }}">
+                        <div class="question-header">
+                            <div class="question-num">{{ q.question_num }}</div>
+                            <div class="question-text">{{ q.question }}</div>
+                        </div>
+
+                        <div class="options-list">
+                            <!-- Option A -->
+                            <label class="option-item" id="opt-{{ loop.index }}-A">
+                                <input type="radio" name="q{{ loop.index }}" value="A">
+                                <span class="option-label"><strong>A.</strong> {{ q.option_a }}</span>
+                            </label>
+
+                            <!-- Option B -->
+                            <label class="option-item" id="opt-{{ loop.index }}-B">
+                                <input type="radio" name="q{{ loop.index }}" value="B">
+                                <span class="option-label"><strong>B.</strong> {{ q.option_b }}</span>
+                            </label>
+
+                            <!-- Option C -->
+                            <label class="option-item" id="opt-{{ loop.index }}-C">
+                                <input type="radio" name="q{{ loop.index }}" value="C">
+                                <span class="option-label"><strong>C.</strong> {{ q.option_c }}</span>
+                            </label>
+
+                            <!-- Option D -->
+                            <label class="option-item" id="opt-{{ loop.index }}-D">
+                                <input type="radio" name="q{{ loop.index }}" value="D">
+                                <span class="option-label"><strong>D.</strong> {{ q.option_d }}</span>
+                            </label>
+                        </div>
+
+                        <!-- Explanation Box -->
+                        <div class="explanation-box" id="exp-{{ loop.index }}">
+                            <strong><i class="fa-solid fa-lightbulb"></i> Correct Answer:</strong> {{ q.correct_answer }}<br>
+                            {% if q.explanation %}
+                                <span style="margin-top: 4px; display: inline-block;"><strong>Explanation:</strong> {{ q.explanation }}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                {% endfor %}
+
+                <!-- Actions Bar -->
+                <div class="action-buttons">
+                    <a href="{{ url_for('index') }}" class="btn btn-secondary">
+                        <i class="fa-solid fa-upload"></i> Upload Another PDF
+                    </a>
+                    
+                    <div style="display: flex; gap: 10px;">
+                        <button type="button" id="toggle-answers-btn" class="btn btn-secondary">
+                            <i class="fa-solid fa-eye"></i> Show All Answers
+                        </button>
+                        <button type="submit" id="submit-quiz-btn" class="btn btn-success">
+                            <i class="fa-solid fa-check-circle"></i> Submit Quiz & Grade
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Quiz Logic JS -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const form = document.getElementById('quiz-attempt-form');
+            const scoreCard = document.getElementById('score-card');
+            const scoreText = document.getElementById('score-text');
+            const scoreMessage = document.getElementById('score-message');
+            const toggleAnswersBtn = document.getElementById('toggle-answers-btn');
+            const totalQuestions = {{ quiz|length }};
+            let answersRevealed = false;
+
+            // Submit Quiz & Grade automatically
+            form.addEventListener('submit', (e) => {
+                e.preventDefault();
+                gradeQuiz();
+            });
+
+            function gradeQuiz() {
+                let score = 0;
+
+                for (let i = 1; i <= totalQuestions; i++) {
+                    const card = document.getElementById(`q-card-${i}`);
+                    const correctAnswerStr = card.getAttribute('data-correct') || 'A';
+                    
+                    // Extract letter from string e.g. "A. Programming Language" -> "A"
+                    let correctLetter = 'A';
+                    const letterMatch = correctAnswerStr.match(/^[A-D]/i);
+                    if (letterMatch) {
+                        correctLetter = letterMatch[0].toUpperCase();
+                    } else if (correctAnswerStr.includes('Option A') || correctAnswerStr.includes('A.')) {
+                        correctLetter = 'A';
+                    }
+
+                    const selectedOption = form.querySelector(`input[name="q${i}"]:checked`);
+                    const selectedValue = selectedOption ? selectedOption.value : null;
+
+                    // Reset previous styling
+                    ['A', 'B', 'C', 'D'].forEach(letter => {
+                        const optElem = document.getElementById(`opt-${i}-${letter}`);
+                        if (optElem) {
+                            optElem.classList.remove('correct', 'incorrect');
+                        }
+                    });
+
+                    // Highlight Correct Option
+                    const correctElem = document.getElementById(`opt-${i}-${correctLetter}`);
+                    if (correctElem) {
+                        correctElem.classList.add('correct');
+                    }
+
+                    // Highlight User Selected Option if Incorrect
+                    if (selectedValue) {
+                        if (selectedValue === correctLetter) {
+                            score++;
+                        } else {
+                            const userElem = document.getElementById(`opt-${i}-${selectedValue}`);
+                            if (userElem) {
+                                userElem.classList.add('incorrect');
+                            }
+                        }
+                    }
+
+                    // Reveal Explanation Box
+                    const expBox = document.getElementById(`exp-${i}`);
+                    if (expBox) expBox.style.display = 'block';
+                }
+
+                // Display Score Summary Card
+                const percentage = Math.round((score / totalQuestions) * 100);
+                scoreText.textContent = `${score} / ${totalQuestions} (${percentage}%)`;
+
+                if (percentage >= 80) {
+                    scoreMessage.textContent = "🎉 Excellent performance! Great understanding of the document.";
+                } else if (percentage >= 50) {
+                    scoreMessage.textContent = "👍 Good effort! Review the explanations to strengthen key topics.";
+                } else {
+                    scoreMessage.textContent = "📚 Keep learning! Re-read the document context and try again.";
+                }
+
+                scoreCard.style.display = 'block';
+                scoreCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+
+            // Toggle Answers View
+            toggleAnswersBtn.addEventListener('click', () => {
+                answersRevealed = !answersRevealed;
+                for (let i = 1; i <= totalQuestions; i++) {
+                    const expBox = document.getElementById(`exp-${i}`);
+                    if (expBox) {
+                        expBox.style.display = answersRevealed ? 'block' : 'none';
+                    }
+                    
+                    const card = document.getElementById(`q-card-${i}`);
+                    const correctAnswerStr = card.getAttribute('data-correct') || 'A';
+                    let correctLetter = 'A';
+                    const letterMatch = correctAnswerStr.match(/^[A-D]/i);
+                    if (letterMatch) correctLetter = letterMatch[0].toUpperCase();
+
+                    const correctElem = document.getElementById(`opt-${i}-${correctLetter}`);
+                    if (correctElem) {
+                        if (answersRevealed) {
+                            correctElem.classList.add('correct');
+                        } else {
+                            correctElem.classList.remove('correct');
+                        }
+                    }
+                }
+                toggleAnswersBtn.innerHTML = answersRevealed 
+                    ? '<i class="fa-solid fa-eye-slash"></i> Hide Answers' 
+                    : '<i class="fa-solid fa-eye"></i> Show All Answers';
+            });
+        });
+    </script>
+</body>
+</html>

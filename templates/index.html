@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-Powered Quiz Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+    <!-- Header Section -->
+    <header class="header">
+        <div class="header-content">
+            <h1><i class="fa-solid fa-brain"></i> AI-Powered Quiz Generator</h1>
+            <p>Automatically transform PDF study materials into multiple-choice questions using local Ollama LLM & LangChain</p>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Main Form Card -->
+        <div class="card">
+            
+            <!-- Ollama System Status -->
+            <div class="status-bar">
+                <span><i class="fa-solid fa-server"></i> Local Ollama LLM Service:</span>
+                {% if ollama_online %}
+                    <span class="badge badge-online"><span class="dot dot-online"></span> Connected (Online)</span>
+                {% else %}
+                    <span class="badge badge-offline"><span class="dot dot-offline"></span> Offline</span>
+                {% endif %}
+            </div>
+
+            {% if not ollama_online %}
+                <div class="alert alert-warning">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <strong>Ollama is not running locally!</strong><br>
+                    Please start Ollama service on your computer before generating quizzes:<br>
+                    <code>ollama serve</code> &nbsp;|&nbsp; <code>ollama pull llama3.2</code>
+                </div>
+            {% endif %}
+
+            <!-- Error Banner -->
+            <div id="error-banner" class="alert alert-error" style="display: none;">
+                <i class="fa-solid fa-circle-exclamation"></i> <span id="error-message"></span>
+            </div>
+
+            <!-- Upload Form -->
+            <form id="quiz-form" enctype="multipart/form-data">
+                
+                <!-- File Drag & Drop Zone -->
+                <div class="upload-area" id="drop-zone">
+                    <div class="upload-icon">
+                        <i class="fa-solid fa-file-pdf"></i>
+                    </div>
+                    <div class="upload-title">Click to upload or drag & drop PDF</div>
+                    <div class="upload-subtitle">Supports readable .pdf files (Max size: 16MB)</div>
+                    <input type="file" id="pdf_file" name="pdf_file" accept=".pdf">
+                </div>
+
+                <!-- Selected File Display -->
+                <div id="file-info" class="file-info" style="display: none;">
+                    <span><i class="fa-solid fa-file-lines"></i> <span id="file-name">filename.pdf</span></span>
+                    <button type="button" id="remove-file-btn" style="background: none; border: none; color: #ef4444; cursor: pointer;">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                </div>
+
+                <!-- Form Controls -->
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label for="num_questions"><i class="fa-solid fa-list-ol"></i> Number of Questions</label>
+                        <select id="num_questions" name="num_questions" class="form-control">
+                            <option value="5">5 Questions (Fastest)</option>
+                            <option value="10" selected>10 Questions (Recommended)</option>
+                            <option value="15">15 Questions</option>
+                            <option value="20">20 Questions</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="model_name"><i class="fa-solid fa-microchip"></i> Ollama Model</label>
+                        <select id="model_name" name="model_name" class="form-control">
+                            {% if available_models %}
+                                {% for model in available_models %}
+                                    <option value="{{ model }}" {% if model == default_model or loop.first %}selected{% endif %}>{{ model }}</option>
+                                {% endfor %}
+                            {% else %}
+                                <option value="llama3.2:1b">llama3.2:1b (Fastest)</option>
+                                <option value="llama3.2:latest" selected>llama3.2:latest</option>
+                                <option value="mistral">mistral</option>
+                            {% endif %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Submit Button -->
+                <button type="submit" id="generate-btn" class="btn btn-primary">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> Generate Quiz Now
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="loading-overlay">
+        <div class="spinner"></div>
+        <div id="loading-title" class="loading-text">Processing Document & Querying LLM...</div>
+        <div id="loading-subtext" class="loading-subtext">Extracting PDF text, building LangChain vector index & generating questions</div>
+    </div>
+
+    <!-- JavaScript logic -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const dropZone = document.getElementById('drop-zone');
+            const fileInput = document.getElementById('pdf_file');
+            const fileInfo = document.getElementById('file-info');
+            const fileNameDisplay = document.getElementById('file-name');
+            const removeFileBtn = document.getElementById('remove-file-btn');
+            const form = document.getElementById('quiz-form');
+            const errorBanner = document.getElementById('error-banner');
+            const errorMessage = document.getElementById('error-message');
+            const loadingOverlay = document.getElementById('loading-overlay');
+            const loadingTitle = document.getElementById('loading-title');
+            const loadingSubtext = document.getElementById('loading-subtext');
+
+            // Drag & Drop Handlers
+            dropZone.addEventListener('click', () => fileInput.click());
+
+            dropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZone.classList.add('dragover');
+            });
+
+            dropZone.addEventListener('dragleave', () => {
+                dropZone.classList.remove('dragover');
+            });
+
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+                if (e.dataTransfer.files.length > 0) {
+                    fileInput.files = e.dataTransfer.files;
+                    handleFileSelect();
+                }
+            });
+
+            fileInput.addEventListener('change', handleFileSelect);
+
+            function handleFileSelect() {
+                hideError();
+                if (fileInput.files.length > 0) {
+                    const file = fileInput.files[0];
+                    if (!file.name.toLowerCase().endsWith('.pdf')) {
+                        showError("Please select a valid PDF file (.pdf).");
+                        fileInput.value = '';
+                        return;
+                    }
+                    fileNameDisplay.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+                    dropZone.style.display = 'none';
+                    fileInfo.style.display = 'flex';
+                }
+            }
+
+            removeFileBtn.addEventListener('click', () => {
+                fileInput.value = '';
+                fileInfo.style.display = 'none';
+                dropZone.style.display = 'block';
+                hideError();
+            });
+
+            function showError(msg) {
+                errorMessage.textContent = msg;
+                errorBanner.style.display = 'block';
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+
+            function hideError() {
+                errorBanner.style.display = 'none';
+            }
+
+            // Form Submit Event (Calls unified relative endpoint /api/generate-quiz)
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                hideError();
+
+                if (!fileInput.files || fileInput.files.length === 0) {
+                    showError("Please select a PDF document to upload.");
+                    return;
+                }
+
+                const formData = new FormData(form);
+                const selectedModel = formData.get('model_name') || 'llama3.2';
+                const questionCount = formData.get('num_questions') || '10';
+
+                // Show Loading Overlay
+                loadingOverlay.style.display = 'flex';
+                loadingTitle.textContent = "Processing PDF & Generating Quiz...";
+                loadingSubtext.textContent = `Extracting text, building vector index, & generating ${questionCount} questions using ${selectedModel}. Please wait...`;
+
+                try {
+                    // Call relative backend API endpoint
+                    const response = await fetch('/api/generate-quiz', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    let data;
+                    try {
+                        data = await response.json();
+                    } catch (jsonErr) {
+                        throw new Error(`Server returned status ${response.status}. Please check Flask terminal logs.`);
+                    }
+
+                    if (!response.ok || !data.success) {
+                        throw new Error(data.error || `Quiz generation failed (HTTP ${response.status}).`);
+                    }
+
+                    // Redirect to Quiz View Page
+                    window.location.href = '/quiz';
+
+                } catch (err) {
+                    loadingOverlay.style.display = 'none';
+                    
+                    // Specific network error handling
+                    if (err.name === 'TypeError' || err.message.includes('fetch')) {
+                        showError("Backend connection failed or timed out. Please ensure Flask app.py is running and try again with fewer questions (or select llama3.2:1b).");
+                    } else {
+                        showError(err.message || "An unexpected error occurred during quiz generation.");
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>
